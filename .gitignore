@@ -1,5 +1,7 @@
 out/
+out-genes/
 *.class
+genes/*.jar
 datos/*.csv
 logs/
 lib/

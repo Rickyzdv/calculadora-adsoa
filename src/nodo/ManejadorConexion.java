@@ -16,7 +16,7 @@ public class ManejadorConexion implements Runnable {
     private PrintWriter salida;
 
     private String identificador = "desconocido";
-    private String tipo = "?";        // NODE, GUI o SERVER
+    private String tipo = "?";        // NODE, GUI, SERVER o GESTOR
     private String direccion = "";    // solo para nodos: ip:puerto donde escuchan
     private boolean registrado = false;
 
@@ -111,7 +111,8 @@ public class ManejadorConexion implements Runnable {
 
     // Alguien se conecto a mi. Lo primero que manda es su saludo:
     //   HELLO|GUI|gui1
-    //   HELLO|SERVER|srv-suma1|SUM
+    //   HELLO|GESTOR|gestor1
+    //   HELLO|SERVER|cel1-1
     //   HELLO|NODE|nodo4|5004
     private void saludoEntrante() throws Exception {
         String saludo = entrada.readLine();

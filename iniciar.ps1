@@ -1,8 +1,11 @@
-# Levanta el sistema completo: N nodos y, en cada nodo, 1 GUI + 4 servidores.
-# Uso:  .\iniciar.ps1            -> 4 nodos (configuracion del proyecto: 24 procesos)
-#       .\iniciar.ps1 -Nodos 5   -> cualquier otra cantidad, sin tocar el codigo
+# Levanta el sistema completo: N nodos y, en cada nodo, 1 GUI + 4 celulas servidor. Ademas, el Gestor de Servicios.
+#
+# Uso:  .\iniciar.ps1            -> 4 nodos. Las celulas arrancan VACIAS y el gestor hace el
+#                                   despliegue estandar (un gen de cada servicio por nodo).
+#       .\iniciar.ps1 -Vacias    -> igual, pero nadie instala nada: todo se hace a mano desde el gestor
+#       .\iniciar.ps1 -Nodos 5   -> cualquier otra cantidad de nodos, sin tocar el codigo
 
-param([int]$Nodos = 4)
+param([int]$Nodos = 4, [switch]$Vacias)
 
 Set-Location $PSScriptRoot
 
@@ -31,14 +34,13 @@ for ($i = 1; $i -le $Nodos; $i++) {
 }
 Start-Sleep -Seconds 1
 
-# 2. Celulas servidor: una de cada servicio en cada nodo (ventanas minimizadas)
-Write-Host "2) Levantando $($Nodos * 4) celulas servidor (minimizadas)..."
-$servicios = [ordered]@{ SUM = "suma"; SUB = "resta"; MUL = "mult"; DIV = "div" }
+# 2. Celulas servidor: 4 por nodo, todas con el mismo programa base y SIN genes (ventanas minimizadas)
+Write-Host "2) Levantando $($Nodos * 4) celulas servidor vacias (minimizadas)..."
 for ($i = 1; $i -le $Nodos; $i++) {
     $puerto = 5000 + $i
-    foreach ($s in $servicios.Keys) {
-        $id = "srv-" + $servicios[$s] + $i
-        Abrir $id "java -cp out servidor.ServidorMain $id $s $puerto" "Minimized"
+    for ($k = 1; $k -le 4; $k++) {
+        $id = "cel$i-$k"
+        Abrir $id "java -cp out servidor.CelulaServidor $id $puerto" "Minimized"
     }
 }
 Start-Sleep -Seconds 2
@@ -50,5 +52,17 @@ for ($i = 1; $i -le $Nodos; $i++) {
     Start-Process javaw -WorkingDirectory $PSScriptRoot -ArgumentList "--module-path", $FX, "--add-modules", "javafx.controls", "-cp", "out", "cliente.ClienteMain", "gui$i", $puerto
 }
 
-Write-Host "Listo: $Nodos nodos, $($Nodos * 4) servidores y $Nodos GUIs." -ForegroundColor Green
+# 4. Gestor de Servicios, conectado a un nodo cualquiera (el ultimo)
+$puertoGestor = 5000 + $Nodos
+$extra = @()
+if (-not $Vacias) { $extra = @("--desplegar") }
+Write-Host "4) Levantando el Gestor de Servicios (conectado a nodo$Nodos)..."
+Start-Process javaw -WorkingDirectory $PSScriptRoot -ArgumentList (@("--module-path", $FX, "--add-modules", "javafx.controls", "-cp", "out", "gestor.GestorMain", "gestor1", $puertoGestor) + $extra)
+
+Write-Host "Listo: $Nodos nodos, $($Nodos * 4) celulas servidor, $Nodos GUIs y el gestor." -ForegroundColor Green
+if ($Vacias) {
+    Write-Host "Las celulas estan vacias: instala genes desde el gestor."
+} else {
+    Write-Host "En unos 5 segundos el gestor instala un gen de cada servicio en cada nodo."
+}
 Write-Host "Para cerrar todo: .\detener.ps1"

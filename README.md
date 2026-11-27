@@ -1,124 +1,214 @@
-# Calculadora distribuida ADS
+# Distributed Calculator: ADSOA version
 
-Proyecto del segundo parcial de Cómputo Distribuido (UP, agosto-noviembre 2026). Es la calculadora del primer parcial adaptada a una **arquitectura ADS**. El middleware desaparece. En su lugar hay un **Campo de Datos** formado por nodos en malla completa, y la comunicación entre células es por **broadcast** con **Códigos de Contenido**.
+> 🇬🇧 **English summary.** Final iteration of my distributed calculator, built in **Java** for the Distributed Computing course at Universidad Panamericana (2026). It extends the [ADS mesh version](https://github.com/Rickyzdv/calculadora-ads) into an **Autonomous Decentralized Service Oriented Architecture (ADSOA)**, still with no central component.
+>
+> - **Folio protocol:** every operation is an event with a unique folio. Servers confirm with ACKs, the client confirms the event once a configurable **minimum number of ACKs** arrives, and every message carries a **fingerprint** of where it came from and which nodes it crossed.
+> - **Dynamically loaded microservices ("genes"):** server cells start empty. Each operation is a separate `.jar` that a cell loads into memory at runtime with a `URLClassLoader`, after checking its **SHA-256** hash.
+> - **Self-healing:** cells send heartbeats; when a service drops below its required level, the surviving cell with the lowest id **clones** itself, one clone at a time, so the system recovers without growing out of control.
+> - **Service Manager (JavaFX):** draws the live topology and installs, removes or replaces genes in any cell. The system keeps working if it is closed.
+> - **Control Panel:** an operator tool that starts, stops and shows the console of every process in one window, outside the Data Field.
+>
+> *The detailed documentation below is in Spanish.*
 
-Versión del primer parcial (cliente / middleware / servidor): https://github.com/Rickyzdv/calculadora-distribuida
+---
+
+## Calculadora distribuida ADSOA (documentación)
+
+Proyecto del tercer parcial de Cómputo Distribuido (UP, agosto-noviembre 2026). Es la calculadora ADS del segundo parcial con cuatro mecanismos nuevos: **foliado**, **carga dinámica de microservicios**, **autorrecuperación** y **Gestor de Servicios**. Sigue sin haber nodo maestro ni componente central.
+
+Versiones anteriores:
+- Primer parcial (cliente / middleware / servidor): https://github.com/Rickyzdv/calculadora-distribuida
+- Segundo parcial (ADS: malla, broadcast y Códigos de Contenido): https://github.com/Rickyzdv/calculadora-ads
 
 ## Programas
 
 | Programa | Clase principal | Qué hace |
 |---|---|---|
-| Nodo del Campo de Datos | `nodo.NodoMain` | Forma la malla con otros nodos, acepta células y retransmite todo por broadcast, descartando lo que ya vio |
-| Célula servidor | `servidor.ServidorMain` | Atiende **un** servicio (SUM, SUB, MUL o DIV), elegido al arrancar |
-| Célula cliente (GUI) | `cliente.ClienteMain` | Calculadora en JavaFX: genera solicitudes y muestra su respuesta |
+| Nodo del Campo de Datos | `nodo.NodoMain` | Forma la malla, retransmite por broadcast, descarta lo ya visto, firma la huella y late |
+| Célula servidor | `servidor.CelulaServidor` | Programa base **sin operaciones**: filtra por Código de Contenido y folio, carga genes desde disco, late y se clona si hace falta |
+| Célula cliente (GUI) | `cliente.ClienteMain` | Calculadora en JavaFX: genera eventos con folio, junta ACK y muestra solo sus propias respuestas |
+| Gestor de Servicios | `gestor.GestorMain` | Dibuja la topología y da de alta, baja o modifica genes en las células |
+| Panel de Control | `panel.PanelMain` | Herramienta de operación: levanta, detiene y muestra las consolas de todos los procesos en una ventana. No participa en el Campo de Datos |
+| Genes (microservicios) | `genes/*.jar` | La lógica de cada operación. Cada gen es un archivo aparte |
 
 ```
 src/
   nodo/      NodoMain, ManejadorConexion
-  servidor/  ServidorMain, Calculadora
-  cliente/   ClienteMain (red), VentanaGUI (JavaFX)
-  comun/     Protocolo (formato de mensajes e IDs), Historial (CSV)
+  servidor/  CelulaServidor (programa base), CargadorGenes (carga dinámica)
+  cliente/   ClienteMain (red y foliado), Evento, VentanaGUI (JavaFX)
+  gestor/    GestorMain (red y órdenes), VentanaGestor (JavaFX)
+  panel/     PanelMain (Panel de Control: lanza y observa procesos, fuera del Campo de Datos)
+  comun/     Protocolo, Topologia, Gen (interfaz de los genes), Sha, Config, Historial, RegistroProcesos
+genes-src/   código fuente de cada gen: SUM-v1, SUM-v2, SUB-v1, MUL-v1, DIV-v1, POW-v1, MALO-v1
+genes/       los genes ya empaquetados (.jar). Los genera compilar.ps1
+adsoa.properties   valores configurables (mínimo de ACK, tiempos, límite de clones)
 ```
+
+En términos de ADS, el programa base de la célula es el **ACP** (filtra contenido y se comunica con el Campo de Datos) y cada gen cargado es un **ASM** (la lógica de negocio).
 
 ## Requisitos
 
 - JDK 25 (Temurin)
-- JavaFX SDK 25 o más reciente (probado con 27.0.1) para Windows x64 ([gluonhq.com/products/javafx](https://gluonhq.com/products/javafx/)), descomprimido junto al proyecto (`C:\dev\javafx-sdk-27.0.1`). Los scripts lo buscan solos.
+- JavaFX SDK 25 o más reciente (probado con 27.0.1) para Windows x64, descomprimido junto al proyecto (`C:\dev\javafx-sdk-27.0.1`). Los scripts lo buscan solos.
 
 ## Cómo correrlo
 
+La forma recomendada es el **Panel de Control**: una sola ventana desde la que se levanta, se detiene y se observa todo.
+
 ```powershell
-.\compilar.ps1
-.\iniciar.ps1          # 4 nodos + 16 servidores + 4 GUIs = 24 procesos
-.\detener.ps1          # cierra todo
+.\compilar.ps1           # programas base a out\ y genes a genes\*.jar
+.\panel.ps1              # abre el Panel de Control
 ```
 
-`iniciar.ps1 -Nodos 6` levanta cualquier otra cantidad sin cambiar el código.
+En el panel:
 
-También se puede arrancar cada programa a mano:
+- **Iniciar sistema** levanta 4 nodos, 16 células, 4 GUIs y el gestor (el número de nodos se elige al lado). Con "Células vacías" el gestor no hace el despliegue inicial.
+- A la izquierda están todos los procesos agrupados por nodo, con un punto verde si siguen vivos. Al hacer clic en "Nodo N" se ven juntas las consolas del nodo, sus células y sus clones; al hacer clic en un proceso, solo la suya.
+- **+ Célula**, **+ GUI**, **+ Nodo** y **Abrir gestor** agregan procesos con el sistema en marcha. **Terminar** y **Reiniciar** actúan sobre el proceso seleccionado. **Detener todo** cierra todo.
+
+El panel no forma parte del Campo de Datos: no se conecta a ningún nodo ni envía mensajes. Cada proceso escribe su consola en `logs/<id>.log` y se registra en `logs/<id>.proc` (PID, tipo, nodo y comando); el panel solo lee esos archivos y le pregunta al sistema operativo qué procesos siguen vivos. Los clones también se registran ahí, así que aparecen solos en su nodo. Cerrar el panel no detiene nada, y al volver a abrirlo encuentra todos los procesos que siguen corriendo.
+
+También se puede correr con una consola de PowerShell por proceso, como en el segundo parcial:
 
 ```powershell
-java -cp out nodo.NodoMain nodo1 5001               # primer nodo
-java -cp out nodo.NodoMain nodo2 5002 5001          # conoce a nodo1; al resto lo descubre
-java -cp out servidor.ServidorMain srv-suma1 SUM 5001
+.\iniciar.ps1             # 4 nodos + 16 células + 4 GUIs + gestor; el gestor despliega los 4 servicios
+.\iniciar.ps1 -Vacias     # igual, pero las células se quedan vacías: todo se instala a mano
+.\iniciar.ps1 -Nodos 6    # cualquier otra cantidad de nodos
+.\detener.ps1             # cierra todo
+```
+
+A mano:
+
+```powershell
+java -cp out nodo.NodoMain nodo1 5001                 # primer nodo
+java -cp out nodo.NodoMain nodo2 5002 5001            # conoce a nodo1; al resto lo descubre
+java -cp out servidor.CelulaServidor cel1-1 5001      # célula vacía
 java --module-path C:\dev\javafx-sdk-27.0.1\lib --add-modules javafx.controls -cp out cliente.ClienteMain gui1 5001
+java --module-path C:\dev\javafx-sdk-27.0.1\lib --add-modules javafx.controls -cp out gestor.GestorMain gestor1 5003
 ```
 
-Un contacto puede ser solo el puerto (`5001`, en la misma máquina) o `host:puerto` (otra máquina).
+## Formato de los mensajes
 
-## Protocolo de conexión
+```
+CODIGO | ID_MENSAJE | ORIGEN | FOLIO | HUELLA | DATOS...
+```
 
-Toda conexión empieza con un saludo que identifica el tipo de entidad:
+| Campo | Para qué sirve |
+|---|---|
+| CODIGO | Código de Contenido: qué es el mensaje |
+| ID_MENSAJE | Identificador único del mensaje (`origen-sesión-contador`). Los nodos lo usan para no ciclar |
+| ORIGEN | Quién lo generó |
+| FOLIO | Identificador del **evento**. Es el ID_MENSAJE de la solicitud, y lo repiten todos los mensajes de esa operación |
+| HUELLA | Empieza con la instancia que generó el mensaje (`gui1#3fa2`) y cada nodo que lo retransmite se agrega al final (`gui1#3fa2>nodo1>nodo3`) |
 
-| Quién se conecta | Manda | El nodo contesta |
+### Códigos de Contenido
+
+| Código | Quién lo emite | Significado |
 |---|---|---|
-| Célula GUI | `HELLO\|GUI\|gui1` | nada |
-| Célula servidor | `HELLO\|SERVER\|srv-suma1\|SUM` | nada |
-| Otro nodo | `HELLO\|NODE\|nodo4\|5004` (su puerto de escucha) | `WELCOME\|nodo3\|nodo1@127.0.0.1:5001,nodo2@127.0.0.1:5002` |
+| `X_REQ` | GUI | Solicitud del servicio X (inicio del evento) |
+| `X_ACK` | Célula con el gen X | "La recibí y puedo atenderla" |
+| `X_CNF` | GUI | Se juntó el mínimo de ACK: el evento queda confirmado |
+| `X_RES` | Célula con el gen X | Resultado (fin del evento) |
+| `CEL_LATIDO` | Toda célula, cada segundo | "Sigo viva": tipo, genes activos, estado y niveles requeridos que conoce |
+| `NOD_LATIDO` | Todo nodo, cada segundo | "Sigo vivo": dirección, vecinos y número de células |
+| `GEN_ALTA` / `GEN_BAJA` / `GEN_MOD` | Gestor | Instalar, retirar o sustituir un gen en la célula indicada |
+| `GEN_RES` | Célula | Resultado de la orden del gestor |
+| `SRV_NIVEL` | Gestor | Nivel requerido de un servicio |
+| `CEL_CTRL` | Gestor | Pruebas de falla: silenciar, reanudar o terminar una célula |
 
-Con el `WELCOME`, el nodo nuevo conoce a todos los nodos que ya están en la malla y se conecta a los que le faltan. Por eso basta con darle **un** contacto, cualquiera. La regla para no duplicar conexiones es que *el que llega se conecta a los que ya están*. Si aun así llegaran dos conexiones con el mismo nodo, se rechaza la segunda.
+X es el código del gen: `SUM`, `SUB`, `MUL`, `DIV`, `POW` o cualquiera que se agregue después.
 
-Cada nodo lleva dos listas de conexiones activas, `nodos` y `celulas`, y las imprime cada vez que alguien entra o sale.
+## 1. Protocolo de foliado
 
-## Formato de los mensajes de datos
-
-```
-CODIGO | ID_MENSAJE | ORIGEN | ID_SOLICITUD | DATO1 | DATO2
-```
-
-| Campo | Solicitud | Respuesta |
-|---|---|---|
-| CODIGO | `SUM_REQ`, `SUB_REQ`, `MUL_REQ`, `DIV_REQ` | `SUM_RES`, `SUB_RES`, `MUL_RES`, `DIV_RES` |
-| ID_MENSAJE | ID único de la solicitud | ID único **nuevo** de la respuesta |
-| ORIGEN | GUI que la generó | servidor que la atendió |
-| ID_SOLICITUD | `-` | ID_MENSAJE de la solicitud original |
-| DATO1, DATO2 | operandos | resultado (o `ERROR: ...`), sin DATO2 |
-
-Ejemplo:
+Un **evento** es una operación completa, identificada por su folio:
 
 ```
-SUM_REQ|gui1-3fa2-7|gui1|-|5.0|3.0
-SUM_RES|srv-suma3-91bc-4|srv-suma3|gui1-3fa2-7|8.0
+SUM_REQ|gui1-3fa2-1|gui1|gui1-3fa2-1|gui1#3fa2|5.0|3.0          INICIADO
+SUM_ACK|cel2-1-91bc-4|cel2-1|gui1-3fa2-1|cel2-1#91bc            una por cada célula con el gen SUM
+SUM_CNF|gui1-3fa2-2|gui1|gui1-3fa2-1|gui1#3fa2|2                CONFIRMADO (se alcanzó el mínimo)
+SUM_RES|cel2-1-91bc-5|cel2-1|gui1-3fa2-1|cel2-1#91bc|8.0|v1     FINALIZADO
 ```
 
-**ID único sin coordinador:** `origen-sesion-contador`. El origen es único porque se configura al arrancar. La sesión son 4 caracteres hexadecimales al azar, elegidos al iniciar el proceso, para que una GUI que se reinicia no repita IDs anteriores. El contador avanza en cada mensaje. Nadie reparte los IDs.
+1. **Inicio.** La GUI genera el folio y difunde `X_REQ`. Con su copia de la topología sabe cuántas células tienen ese gen, es decir, cuántos ACK espera.
+2. **Confirmación.** Cada célula que tiene activo el gen X guarda la solicitud como pendiente y contesta `X_ACK` con el mismo folio. En cuanto la GUI junta el **Mín. # de ACK** difunde `X_CNF`. No espera a todas.
+3. **Procesamiento.** Solo las células que tenían ese folio pendiente ejecutan su gen al ver el `X_CNF`.
+4. **Finalización.** La primera `X_RES` con ese folio es el resultado. Las respuestas de las otras réplicas se comparan con la primera ("3 coinciden, 0 difieren").
 
-## Broadcast y prevención de ciclos
+**Tolerancia a fallas.** La GUI espera los ACK durante 600 ms. Si para entonces no llegó el mínimo, el evento queda **RECHAZADO** y ninguna célula lo procesa (lo descartan a los 10 s). Si llegó el mínimo pero faltaron células, el evento continúa y la GUI reporta las **ausentes** por nombre.
 
-Cuando un nodo recibe un mensaje de datos:
+**Qué atiende y qué ignora cada quien.** Una célula servidor ignora toda solicitud de un servicio cuyo gen no tiene, y toda confirmación de un folio que no tenía pendiente. Una GUI ignora todo mensaje cuyo folio no generó ella; solo lleva la cuenta ("mensajes ajenos ignorados").
 
-1. Si su `ID_MENSAJE` ya está en `vistos`, lo descarta y no lo retransmite (`DESCARTADO (ya visto)`).
-2. Si es nuevo, lo guarda en `vistos` y lo manda a **todos** sus vecinos (nodos y células) **menos al que se lo mandó**.
+**Cambio respecto al segundo parcial.** Antes un solo servidor respondía (el que ganaba una espera al azar) y los demás se callaban. Ahora todas las réplicas confirman y responden, y la GUI correlaciona todo por folio. Las respuestas repetidas dejaron de ser un problema: son redundancia que permite verificar el resultado.
 
-Los IDs se olvidan después de 60 s (un hilo los limpia cada 10 s), así que el registro es temporal.
+## 2. Carga dinámica de microservicios
 
-En una malla de 4 nodos, cada nodo recibe cada mensaje una vez "de verdad" y dos copias más, que descarta. Esas copias son el costo de la inundación. A cambio, si se cae un enlace o un nodo, el mensaje llega por otro camino.
+El programa base de la célula no contiene ninguna operación. Cada gen es un `.jar` en `genes/` con una clase que implementa `comun.Gen`:
 
-## Estrategia contra respuestas duplicadas
+```java
+public interface Gen {
+    String codigo();                       // SUM, SUB, MUL...
+    String version();                      // v1, v2...
+    double ejecutar(double a, double b);
+}
+```
 
-Hay un servidor de cada tipo en cada nodo, y por el broadcast los cuatro reciben la misma solicitud. La estrategia es **supresión por espera aleatoria**:
+| Paso | Qué hace la célula (`CargadorGenes`) |
+|---|---|
+| Localizar | Busca el archivo en `genes/` |
+| Validar | Compara su hash SHA-256 con el que ordenó el gestor, lee `Gen-Clase` del manifiesto y revisa que la clase implemente `Gen` |
+| Cargar | Un `URLClassLoader` lee el jar del disco y mete la clase a memoria |
+| Activar | La anota en su tabla de genes activos; desde ese momento atiende `X_REQ` |
+| Descargar | Cierra el `URLClassLoader` y quita el gen de la tabla |
 
-1. Al recibir una solicitud de su servicio, cada servidor espera un tiempo al azar entre 0 y 500 ms.
-2. Mientras espera, sigue escuchando el broadcast. Si ve pasar una respuesta (`X_RES`) con ese mismo `ID_SOLICITUD`, otro servidor ya respondió y él no responde.
-3. Si termina la espera y nadie respondió, responde él.
+Genes incluidos: los cuatro básicos en v1, `SUM-v2` (suma con decimales exactos: 0.1 + 0.2 = 0.3 en vez de 0.30000000000000004), `POW-v1` (una operación que no existía, para demostrar funcionalidad nueva sin tocar el programa base) y `MALO-v1` (no implementa `Gen`: sirve para ver que la validación lo rechaza).
 
-Nadie coordina y no hay mensajes extra: cada servidor decide con lo que ve pasar por la red. Si un servidor se cae, los demás siguen atendiendo, y la carga se reparte al azar entre todos.
+## 3. Autorrecuperación
 
-Como **última defensa**, la GUI guarda sus solicitudes pendientes. Muestra solo la primera respuesta a cada una e ignora cualquier repetida, que queda anotada en la bitácora. Si en 5 s nadie responde (por ejemplo, porque no hay servidores de ese tipo), avisa "sin respuesta".
+**Detección.** Cada célula late cada segundo. Quien pasa 4 s sin latir se da por caído. Cada proceso lleva su propia copia de la topología (`comun.Topologia`), armada solo con los latidos que ve pasar.
 
-Limitación conocida: si dos servidores sacan tiempos de espera casi iguales (más cerca entre sí que lo que tarda un mensaje en cruzar la malla), ambos responden. En las pruebas, con 4 GUIs pidiendo al mismo tiempo, no hubo duplicados. Solo aparecieron al mandar ráfagas artificiales de cientos de solicitudes en milisegundos, y la GUI las filtró.
+**Nivel requerido.** Cada servicio tiene un nivel requerido: cuántas células deben tenerlo activo. Lo fija el gestor (`SRV_NIVEL`) y después viaja dentro de los latidos, así que las células nuevas lo aprenden solas y sobrevive aunque el gestor se cierre. Si hay dos valores distintos gana el más reciente.
 
-**`setTcpNoDelay(true)`:** TCP junta mensajes pequeños antes de enviarlos (algoritmo de Nagle), lo que puede retrasar un mensaje de 40 a 200 ms. Ese retraso es del mismo orden que la espera aleatoria, y en las primeras pruebas hacía que casi todos los servidores respondieran. Por eso todos los sockets lo desactivan.
+**Clonación.** Una célula clona lanzando un proceso nuevo con el mismo programa base y heredándole su gen (archivo y hash). El clon nace en el nodo vivo que menos células de ese servicio tenga.
+
+**Reglas contra el "cáncer":**
+
+1. Solo clona la célula viva con el **id menor** de ese servicio. Todas ven la misma lista, así que todas saben a quién le toca sin ponerse de acuerdo. Si esa célula muere, le toca a la siguiente.
+2. El déficit debe verse en dos revisiones seguidas.
+3. Un clon a la vez: no se lanza otro hasta ver latir al anterior.
+4. Una célula recién nacida observa 6 s antes de decidir.
+5. Cada célula puede generar como máximo 5 clones en toda su vida.
+6. En cuanto las células vivas igualan el nivel requerido, nadie clona.
+
+Si se cae un nodo, sus células terminan solas (sin Campo de Datos no pueden cooperar) y las de los otros nodos reponen cada servicio.
+
+## 4. Gestor de Servicios
+
+Es una célula más: se conecta a cualquier nodo y habla por broadcast. Arma la topología con los mismos latidos que todos, y la dibuja: nodos, enlaces de la malla, células de cada nodo y genes activos de cada célula. Con una célula seleccionada permite **Alta**, **Baja** y **Modificar**, además de fijar el nivel requerido de un servicio. El botón de despliegue estándar usa la topología para dejar una célula de cada servicio básico en cada nodo.
+
+Las órdenes llevan el nombre de la célula destino y su propio folio; la célula contesta `GEN_RES` con ese folio. Si el gestor se cierra, el sistema sigue igual: las operaciones, los latidos y la autorrecuperación no pasan por él.
 
 ## Descentralización
 
-- No hay nodo maestro. Todos los nodos corren el mismo programa con las mismas reglas. El contacto inicial solo sirve para entrar, y después cualquier nodo puede caerse.
-- Probado: con `nodo1` y `srv-suma2` apagados, las GUIs de los nodos 2, 3 y 4 siguieron resolviendo las cuatro operaciones. Al reiniciar `nodo1` (contactando a `nodo4`) y agregar un `nodo5` al mismo tiempo, se rehízo la malla completa de 5 nodos.
-- Si se cae un nodo, sus células se quedan sin acceso, pero el resto del sistema sigue funcionando.
+- No hay nodo maestro, registro de servicios ni coordinador. Topología, niveles requeridos, folios y huellas viajan dentro de los mensajes.
+- Probado: sin gestor, con dos células de suma terminadas a la fuerza y después un nodo completo apagado, el sistema volvió solo a 4 células por servicio y se quedó en 16 células en total.
+
+## Pruebas
+
+Los ocho escenarios que pide el proyecto se ejecutaron en Windows desde el Panel de Control, con 4 nodos, 16 células, 4 GUIs y el gestor, y funcionaron como se esperaba: operación normal con foliado, solicitudes simultáneas, mínimo de ACK con una célula silenciada, carga de un servicio nuevo (POW) y rechazo de un gen inválido, baja y modificación (SUM v1 a v2), falla con clonación automática y sin crecimiento de más, y un quinto nodo agregado en caliente con el gestor cerrado y reabierto.
+
+## Limitaciones conocidas
+
+- La recuperación es **por servicio**: si se cae una célula con varios genes, nace un clon por cada servicio que quedó por debajo de su nivel, no una copia idéntica de la célula.
+- Una célula que pierde a su nodo termina en lugar de reconectarse a otro, para no convivir con el clon que ya la sustituyó. Un nodo que vuelve regresa sin células; los servicios no se reacomodan de vuelta.
+- Un evento rechazado por no juntar el mínimo de ACK no se reintenta: hay que volver a mandar la operación.
+
+- Si mueren **todas** las células de un servicio al mismo tiempo, nadie puede clonarlo (solo clona quien tiene el gen). Hay que volver a darlo de alta desde el gestor.
+- Si el mínimo de ACK es mayor que las células que tienen el gen, el evento se rechaza. Es lo esperado: no hay la redundancia que se pidió.
+- Los clones se crean en la máquina de la célula que clona, aunque se conecten a un nodo de otra máquina.
+- Los genes deben existir en la carpeta `genes/` de la máquina donde corre la célula; el gestor no los transfiere, solo valida su hash.
+- Mientras conviven dos versiones de un gen, las réplicas pueden responder distinto. La GUI muestra la primera respuesta y avisa de la diferencia.
 
 ## Persistencia
 
-No la pide este parcial, pero se conserva la del primero:
-
-- `datos/resultados_<servidor>.csv`: lo que atendió cada servidor
-- `datos/historial_<gui>.csv`: lo que envió y recibió cada GUI
+- `datos/resultados_<celula>.csv`: lo que atendió cada célula, con el gen y la versión que usó
+- `datos/historial_<gui>.csv`: eventos enviados, recibidos y rechazados por cada GUI

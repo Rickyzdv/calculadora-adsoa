@@ -1,33 +1,40 @@
 package cliente;
 
+import comun.Protocolo;
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.beans.property.SimpleStringProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 
 // Ventana de la celula GUI, en JavaFX.
 //
-// Diferencias con Swing:
-//   - Ya no hacemos "new VentanaGUI()" y setVisible(true). JavaFX arranca solo
-//     (Application.launch) y nos llama a start(Stage). Ahi armamos la ventana.
-//   - JFrame -> Stage + Scene, JLabel -> Label, JTextArea -> TextArea,
-//     GridLayout -> GridPane, y los paneles se apilan con VBox.
-//   - SwingUtilities.invokeLater -> Platform.runLater (misma idea: solo el hilo
-//     de la interfaz puede tocar la ventana).
+// Izquierda: la calculadora de siempre.
+// Derecha:   los EVENTOS de esta GUI (una fila por folio), el detalle del evento
+//            seleccionado (folio, huella, ACK) y la bitacora.
+// Aqui solo aparece lo que esta GUI pidio. Lo de otras GUI se ignora y
+// unicamente se cuenta ("mensajes ajenos ignorados").
 public class VentanaGUI extends Application {
 
     private Label pantalla = new Label("0");
     private Label etiquetaEstado = new Label(" ");
     private Label etiquetaServidor = new Label(" ");
     private TextArea area = new TextArea();
+    private TextArea detalle = new TextArea();
+    private TableView<Evento> tabla = new TableView<>();
+    private Label etiquetaAjenos = new Label("Mensajes ajenos ignorados: 0");
 
     private String primerNumero = "";
     private String segundoNumero = "";
@@ -61,7 +68,7 @@ public class VentanaGUI extends Application {
         panelBotones.setPadding(new Insets(8, 10, 8, 10));
 
         String[] etiquetas = {
-                "C", "", "", ENTRE,
+                "C", "", "^", ENTRE,
                 "7", "8", "9", POR,
                 "4", "5", "6", "-",
                 "1", "2", "3", "+",
@@ -70,44 +77,114 @@ public class VentanaGUI extends Application {
 
         for (int i = 0; i < etiquetas.length; i++) {
             if (etiquetas[i].equals("")) {
-                continue; // hueco vacio, igual que antes
+                continue; // hueco vacio
             }
             int columna = i % 4;
             int fila = i / 4;
             panelBotones.add(crearBoton(etiquetas[i]), columna, fila);
         }
-
-        // ---------- BITACORA ----------
-        area.setEditable(false);
-        area.setWrapText(true);
-        area.setPrefRowCount(8);
-        area.setStyle("-fx-font-family: 'Consolas', monospace; -fx-font-size: 11px;");
-        Label tituloBitacora = new Label("Bitacora de mensajes (broadcast del Campo de Datos)");
-        VBox panelBitacora = new VBox(4, tituloBitacora, area);
-        panelBitacora.setPadding(new Insets(0, 10, 10, 10));
-        VBox.setVgrow(area, Priority.ALWAYS);
-
-        // ---------- TODO JUNTO (de arriba hacia abajo) ----------
         panelBotones.setAlignment(Pos.CENTER);
-        VBox raiz = new VBox(panelPantalla, panelBotones, panelBitacora);
-        VBox.setVgrow(panelBitacora, Priority.ALWAYS); // la bitacora se queda con el espacio que sobre
+
+        // ---------- MINIMO DE ACK ----------
+        Spinner<Integer> selectorMin = new Spinner<>(1, 64, ClienteMain.minAck);
+        selectorMin.setPrefWidth(70);
+        selectorMin.valueProperty().addListener((o, antes, ahora) -> ClienteMain.minAck = ahora);
+        Label textoMin = new Label("Min. # de ACK:");
+        HBox panelMin = new HBox(8, textoMin, selectorMin);
+        panelMin.setAlignment(Pos.CENTER_LEFT);
+        panelMin.setPadding(new Insets(4, 10, 10, 10));
+
+        VBox izquierda = new VBox(panelPantalla, panelBotones, panelMin);
+        izquierda.setMinWidth(350);
+        izquierda.setMaxWidth(350);
+
+        // ---------- TABLA DE EVENTOS ----------
+        tabla.getColumns().add(columna("Folio", 120, 0));
+        tabla.getColumns().add(columna("Operacion", 105, 1));
+        tabla.getColumns().add(columna("ACK", 85, 2));
+        tabla.getColumns().add(columna("Estado", 100, 3));
+        tabla.getColumns().add(columna("Resultado", 95, 4));
+        tabla.getColumns().add(columna("Atendio", 125, 5));
+        tabla.setPlaceholder(new Label("Todavia no hay eventos de esta GUI"));
+        tabla.setPrefHeight(135);
+        tabla.setMinHeight(135);
+        tabla.getSelectionModel().selectedItemProperty().addListener((o, antes, ahora) -> mostrarDetalle(ahora));
+
+        // ---------- DETALLE Y BITACORA ----------
+        String letra = "-fx-font-family: 'Consolas', monospace; -fx-font-size: 11px;";
+        detalle.setEditable(false);
+        detalle.setPrefRowCount(12);
+        detalle.setMinHeight(175);
+        detalle.setStyle(letra);
+        detalle.setText("Selecciona un evento para ver su folio, huella y ACK.");
+        area.setEditable(false);
+        area.setWrapText(false);
+        area.setStyle(letra);
+
+        Label tituloEventos = new Label("Eventos de " + ClienteMain.miId + " (solo los que esta GUI solicito)");
+        tituloEventos.setStyle("-fx-font-weight: bold;");
+        Label tituloDetalle = new Label("Detalle del evento seleccionado");
+        tituloDetalle.setStyle("-fx-font-weight: bold;");
+        Label tituloBitacora = new Label("Bitacora");
+        tituloBitacora.setStyle("-fx-font-weight: bold;");
+        etiquetaAjenos.setStyle("-fx-font-size: 11px; -fx-text-fill: #828282;");
+
+        VBox derecha = new VBox(4, tituloEventos, tabla, tituloDetalle, detalle, tituloBitacora, area, etiquetaAjenos);
+        derecha.setPadding(new Insets(8, 10, 8, 4));
+        VBox.setVgrow(area, Priority.ALWAYS);
+        HBox.setHgrow(derecha, Priority.ALWAYS);
+
+        // ---------- TODO JUNTO ----------
+        HBox raiz = new HBox(izquierda, derecha);
         raiz.setStyle("-fx-background-color: #f5f5f5;");
 
-        stage.setTitle("Calculadora ADS - " + ClienteMain.miId + " (nodo en puerto " + ClienteMain.puertoNodo + ")");
-        stage.setScene(new Scene(raiz, 500, 600));
+        stage.setTitle("Calculadora ADSOA - " + ClienteMain.miId + " (nodo en " + ClienteMain.contacto + ")");
+        stage.setScene(new Scene(raiz, 1010, 610));
         stage.setOnCloseRequest(e -> System.exit(0));
         stage.show();
 
         try {
             ClienteMain.conectar(this);
         } catch (Exception e) {
-            mostrarLinea("No se pudo conectar al nodo en el puerto " + ClienteMain.puertoNodo);
+            mostrarLinea("No se pudo conectar al nodo en " + ClienteMain.contacto);
         }
+    }
+
+    // Una columna de la tabla. "cual" dice que dato del evento muestra.
+    private TableColumn<Evento, String> columna(String titulo, int ancho, int cual) {
+        TableColumn<Evento, String> c = new TableColumn<>(titulo);
+        c.setPrefWidth(ancho);
+        c.setSortable(false);
+        c.setCellValueFactory(fila -> {
+            Evento ev = fila.getValue();
+            String texto;
+            switch (cual) {
+                case 0:
+                    texto = ev.folio;
+                    break;
+                case 1:
+                    texto = ev.operacion;
+                    break;
+                case 2:
+                    texto = ev.acksTexto();
+                    break;
+                case 3:
+                    texto = ev.estado;
+                    break;
+                case 4:
+                    texto = ev.resultado;
+                    break;
+                default:
+                    texto = ev.atendio;
+            }
+            return new SimpleStringProperty(texto);
+        });
+        return c;
     }
 
     private Button crearBoton(String etiqueta) {
         Button boton = new Button(etiqueta);
-        boton.setPrefSize(90, 44);
+        boton.setPrefSize(76, 44);
         String color = GRIS_NUMERO;
         String texto = "black";
         if (esOperador(etiqueta) || etiqueta.equals("=")) {
@@ -123,10 +200,10 @@ public class VentanaGUI extends Application {
     }
 
     private boolean esOperador(String t) {
-        return t.equals("+") || t.equals("-") || t.equals(POR) || t.equals(ENTRE);
+        return t.equals("+") || t.equals("-") || t.equals(POR) || t.equals(ENTRE) || t.equals("^");
     }
 
-    // Boton de la calculadora -> Codigo de Contenido del servicio
+    // Boton de la calculadora -> servicio que se solicita
     private String servicioDe(String operador) {
         if (operador.equals("+")) {
             return "SUM";
@@ -134,6 +211,8 @@ public class VentanaGUI extends Application {
             return "SUB";
         } else if (operador.equals(POR)) {
             return "MUL";
+        } else if (operador.equals("^")) {
+            return "POW";
         } else {
             return "DIV";
         }
@@ -191,10 +270,16 @@ public class VentanaGUI extends Application {
         }
     }
 
-    // Se llama desde ClienteMain (hilo de red) cuando llega un resultado propio
+    // ---------- Lo que ClienteMain llama desde el hilo de red ----------
+    // Solo el hilo de la interfaz puede tocar la ventana: por eso Platform.runLater.
+
     public void mostrarResultado(String resultado, String servidor) {
         Platform.runLater(() -> {
-            if (resultado.startsWith("ERROR")) {
+            if (resultado.equals("rechazado") || resultado.equals("sin respuesta")) {
+                // El evento no termino bien: abajo va el motivo
+                pantalla.setText(resultado);
+                etiquetaServidor.setText(servidor);
+            } else if (resultado.startsWith("ERROR")) {
                 // El texto completo del error no cabe en letra grande: va abajo, en chiquito
                 pantalla.setText("Error");
                 etiquetaServidor.setText(resultado + " (" + servidor + ")");
@@ -207,5 +292,54 @@ public class VentanaGUI extends Application {
 
     public void mostrarLinea(String texto) {
         Platform.runLater(() -> area.appendText(texto + "\n"));
+    }
+
+    public void mostrarAjenos(int cuantos) {
+        Platform.runLater(() -> etiquetaAjenos.setText("Mensajes ajenos ignorados: " + cuantos
+                + "  (eventos de otras GUI que pasaron por el Campo de Datos)"));
+    }
+
+    public void agregarEvento(Evento ev) {
+        Platform.runLater(() -> {
+            tabla.getItems().add(ev);
+            tabla.getSelectionModel().select(ev);
+            tabla.scrollTo(ev);
+        });
+    }
+
+    public void actualizarEvento(Evento ev) {
+        Platform.runLater(() -> {
+            tabla.refresh();
+            if (tabla.getSelectionModel().getSelectedItem() == ev) {
+                mostrarDetalle(ev);
+            }
+        });
+    }
+
+    private void mostrarDetalle(Evento ev) {
+        if (ev == null) {
+            return;
+        }
+        String t = "";
+        synchronized (ClienteMain.class) {
+            t = t + "Folio:               " + ev.folio + "\n";
+            t = t + "Codigo de Contenido: " + ev.servicio + "_REQ   (" + ev.operacion + ")\n";
+            t = t + "Huella de origen:    " + Protocolo.instancia(ClienteMain.miId) + "\n";
+            t = t + "Estado:              " + ev.estado + "\n";
+            t = t + "ACK recibidos:       " + ev.acks.size() + " de " + ev.esperadas.size()
+                    + " esperados, minimo " + ev.minAck + "\n";
+            for (int i = 0; i < ev.acks.size(); i++) {
+                t = t + "   " + ev.acks.get(i) + "   huella: " + ev.huellasAck.get(i) + "\n";
+            }
+            if (ev.ventanaCerrada && !ev.ausentes().isEmpty()) {
+                t = t + "Ausentes:            " + String.join(", ", ev.ausentes()) + "\n";
+            }
+            if (!ev.atendio.equals("")) {
+                t = t + "Respuesta:           " + ev.resultado + "  de " + ev.atendio + "\n";
+                t = t + "Huella de respuesta: " + ev.huellaRespuesta + "\n";
+                t = t + "Otras replicas:      " + ev.coinciden + " coinciden, " + ev.difieren + " difieren\n";
+            }
+        }
+        detalle.setText(t);
     }
 }
